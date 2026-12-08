@@ -1,13 +1,16 @@
 -- =========================================================
--- Universal: ESP + Fly + NoClip + Fling + Anti-Fling + Desync + Strafe
--- Mobile GUI build for Delta
+-- Universal Mobile GUI v3 — Delta Optimized
+-- Icon + Draggable Menu + Full Feature Set
 -- =========================================================
-if getgenv().UniversalLoaded then return end
+if getgenv().UniversalLoaded then
+    if getgenv().UniversalGUI then getgenv().UniversalGUI:Destroy() end
+end
 getgenv().UniversalLoaded = true
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
 local LocalPlayer = Players.LocalPlayer
 
 local Config = {
@@ -17,7 +20,11 @@ local Config = {
     DesyncSpeed = 1.5, DesyncWidth = 1.0, StrafeSpeed = 45,
 }
 
-local ESPColor = Color3.fromRGB(255, 50, 50)
+local IMAGE_ID = "rbxassetid://124072245683687"
+local PURPLE = Color3.fromRGB(180, 50, 255)
+local GREEN_ON = Color3.fromRGB(0, 200, 100)
+local GRAY_OFF = Color3.fromRGB(70, 70, 90)
+
 local espObjects = {}
 local antiGrav, currentVelocity
 local flyUp, flyDown = false, false
@@ -26,10 +33,12 @@ local FlyAnimId = "rbxassetid://111398868"
 local IdleAnimId = "rbxassetid://507766642"
 local savedPosition, savedRotation, flingSpin, flingConn
 local antiFlingConn
-local desyncBasePos, desyncTime, desyncConn
+local desyncTime, desyncConn
 local strafeConn
 local btnRefs = {}
+local menuOpen = false
 
+-- ===== ANIMATION =====
 local function loadAnim(animator, animId, priority)
     local success, anim = pcall(function()
         local a = Instance.new("Animation")
@@ -52,6 +61,7 @@ local function setAnimState(state)
     elseif state == "idle" and idleTrack then idleTrack:Play(0.2) end
 end
 
+-- ===== ESP =====
 local function clearESP()
     for _, obj in pairs(espObjects) do
         if obj and obj.Parent then obj:Destroy() end
@@ -59,11 +69,16 @@ local function clearESP()
     espObjects = {}
 end
 
+local frameCount = 0
 local function updateESP()
     if not Config.ESP then return end
+    frameCount = frameCount + 1
+    if frameCount % 3 ~= 0 then return end
+
     local lpChar = LocalPlayer.Character
     local lpRoot = lpChar and lpChar:FindFirstChild("HumanoidRootPart")
     if not lpRoot then return end
+
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LocalPlayer then
             local char = plr.Character
@@ -76,9 +91,9 @@ local function updateESP()
                         local hl = Instance.new("Highlight")
                         hl.Name = "Universal_ESP"
                         hl.Adornee = char
-                        hl.FillColor = ESPColor
+                        hl.FillColor = PURPLE
                         hl.FillTransparency = 0.6
-                        hl.OutlineColor = ESPColor
+                        hl.OutlineColor = PURPLE
                         hl.OutlineTransparency = 0
                         hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                         hl.Parent = char
@@ -96,21 +111,25 @@ local function updateESP()
     end
 end
 
+-- ===== FLY =====
 local function startFly()
     local char = LocalPlayer.Character
     if not char then return end
     local hrp = char:FindFirstChild("HumanoidRootPart")
     local hum = char:FindFirstChild("Humanoid")
     if not hrp or not hum then return end
+
     hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
     hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
     hum:ChangeState(Enum.HumanoidStateType.Running)
     hrp.AssemblyLinearVelocity = Vector3.zero
+
     antiGrav = Instance.new("BodyForce")
     antiGrav.Force = Vector3.new(0, workspace.Gravity * hrp.AssemblyMass, 0)
     antiGrav.Parent = hrp
     currentVelocity = Vector3.zero
     flyUp, flyDown = false, false
+
     local animator = hum:FindFirstChildOfClass("Animator")
     if animator then
         flyTrack = loadAnim(animator, FlyAnimId, Enum.AnimationPriority.Action4)
@@ -118,6 +137,7 @@ local function startFly()
     end
     animState = "idle"
     if idleTrack then idleTrack:Play(0.2) end
+
     flyConn = RunService.RenderStepped:Connect(function(dt)
         if not Config.Fly or not antiGrav then return end
         local c = LocalPlayer.Character
@@ -125,8 +145,10 @@ local function startFly()
         local root = c:FindFirstChild("HumanoidRootPart")
         local h = c:FindFirstChild("Humanoid")
         if not root or not h then return end
+
         root.AssemblyLinearVelocity = Vector3.zero
         antiGrav.Force = Vector3.new(0, workspace.Gravity * root.AssemblyMass, 0)
+
         local targetVel = Vector3.zero
         local md = h.MoveDirection
         if md.Magnitude > 0.01 then
@@ -136,6 +158,7 @@ local function startFly()
         if vert ~= 0 then
             targetVel = targetVel + Vector3.new(0, vert * Config.FlySpeed, 0)
         end
+
         if targetVel.Magnitude > 0.1 then setAnimState("fly") else setAnimState("idle") end
         currentVelocity = currentVelocity:Lerp(targetVel, math.clamp(Config.FlySmoothness * dt, 0, 1))
         root.CFrame = root.CFrame + (currentVelocity * dt)
@@ -151,6 +174,7 @@ local function stopFly()
     currentVelocity = Vector3.zero
     animState = "none"
     flyUp, flyDown = false, false
+
     local char = LocalPlayer.Character
     if char then
         local hum = char:FindFirstChild("Humanoid")
@@ -163,21 +187,26 @@ local function stopFly()
     end
 end
 
+-- ===== FLING =====
 local function startFling()
     local char = LocalPlayer.Character
     if not char then return end
     local hrp = char:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
+
     savedPosition = hrp.Position
     savedRotation = hrp.CFrame.LookVector
+
     if flingSpin then flingSpin:Destroy() end
     flingSpin = Instance.new("BodyAngularVelocity")
     flingSpin.AngularVelocity = Vector3.new(999999, 999999, 999999)
     flingSpin.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
     flingSpin.Parent = hrp
+
     for _, part in ipairs(char:GetDescendants()) do
         if part:IsA("BasePart") then part.CanCollide = false end
     end
+
     if flingConn then flingConn:Disconnect() end
     flingConn = RunService.Heartbeat:Connect(function()
         if not Config.FlingMode then return end
@@ -185,6 +214,7 @@ local function startFling()
         if not c then return end
         local root = c:FindFirstChild("HumanoidRootPart")
         if not root then return end
+
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= LocalPlayer then
                 local eChar = plr.Character
@@ -207,6 +237,7 @@ end
 local function stopFling()
     if flingConn then flingConn:Disconnect() flingConn = nil end
     if flingSpin then flingSpin:Destroy() flingSpin = nil end
+
     local char = LocalPlayer.Character
     if char then
         local hrp = char:FindFirstChild("HumanoidRootPart")
@@ -232,6 +263,7 @@ local function stopFling()
     end
 end
 
+-- ===== ANTI-FLING =====
 local function startAntiFling()
     if antiFlingConn then antiFlingConn:Disconnect() end
     antiFlingConn = RunService.Heartbeat:Connect(function()
@@ -260,6 +292,7 @@ local function stopAntiFling()
     if antiFlingConn then antiFlingConn:Disconnect() antiFlingConn = nil end
 end
 
+-- ===== DESYNC =====
 local function startDesync()
     desyncTime = 0
     if desyncConn then desyncConn:Disconnect() end
@@ -283,6 +316,7 @@ local function stopDesync()
     desyncTime = 0
 end
 
+-- ===== STRAFE =====
 local function startStrafe()
     local char = LocalPlayer.Character
     if not char then return end
@@ -339,7 +373,7 @@ local function refreshBtn(key)
     if not btn then return end
     local on = Config[key]
     btn.Text = Labels[key] .. ": " .. (on and "ON" or "OFF")
-    btn.BackgroundColor3 = on and Color3.fromRGB(0, 170, 90) or Color3.fromRGB(50, 50, 65)
+    btn.BackgroundColor3 = on and GREEN_ON or GRAY_OFF
 end
 
 local function doToggle(key)
@@ -349,49 +383,91 @@ local function doToggle(key)
 end
 
 -- ===== GUI =====
+local screenGui
+local iconBtn
+local menuFrame
+
 local function createGUI()
-    local screenGui = Instance.new("ScreenGui")
+    screenGui = Instance.new("ScreenGui")
     screenGui.Name = "UniversalGUI"
     screenGui.ResetOnSpawn = false
     screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     screenGui.Parent = game:GetService("CoreGui")
+    getgenv().UniversalGUI = screenGui
 
-    local main = Instance.new("Frame")
-    main.Size = UDim2.new(0, 170, 0, 330)
-    main.Position = UDim2.new(0, 15, 0, 70)
-    main.BackgroundColor3 = Color3.fromRGB(18, 18, 28)
-    main.BackgroundTransparency = 0.05
-    main.Active = true
-    main.Draggable = true
-    main.Parent = screenGui
-    Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
+    -- ICON BUTTON
+    iconBtn = Instance.new("Frame")
+    iconBtn.Size = UDim2.new(0, 56, 0, 56)
+    iconBtn.Position = UDim2.new(0, 20, 0, 100)
+    iconBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 50)
+    iconBtn.Active = true
+    iconBtn.Parent = screenGui
+    Instance.new("UICorner", iconBtn).CornerRadius = UDim.new(0, 12)
 
-    local layout = Instance.new("UIListLayout")
-    layout.Padding = UDim.new(0, 4)
+    local iconStroke = Instance.new("UIStroke", iconBtn)
+    iconStroke.Color = PURPLE
+    iconStroke.Thickness = 3
+    iconStroke.Transparency = 0.2
+
+    local iconImg = Instance.new("ImageLabel", iconBtn)
+    iconImg.Size = UDim2.new(1, -8, 1, -8)
+    iconImg.Position = UDim2.new(0, 4, 0, 4)
+    iconImg.BackgroundTransparency = 1
+    iconImg.Image = IMAGE_ID
+    iconImg.ScaleType = Enum.ScaleType.Fit
+
+    -- MENU
+    menuFrame = Instance.new("Frame")
+    menuFrame.Size = UDim2.new(0, 170, 0, 290)
+    menuFrame.Position = UDim2.new(0, 90, 0, 100)
+    menuFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 35)
+    menuFrame.BackgroundTransparency = 0.5
+    menuFrame.Visible = false
+    menuFrame.Active = true
+    menuFrame.Parent = screenGui
+    Instance.new("UICorner", menuFrame).CornerRadius = UDim.new(0, 12)
+
+    local menuStroke = Instance.new("UIStroke", menuFrame)
+    menuStroke.Color = PURPLE
+    menuStroke.Thickness = 3
+    menuStroke.Transparency = 0.2
+
+    local menuBg = Instance.new("ImageLabel", menuFrame)
+    menuBg.Size = UDim2.new(1, 0, 1, 0)
+    menuBg.BackgroundTransparency = 1
+    menuBg.Image = IMAGE_ID
+    menuBg.ImageTransparency = 0.75
+    menuBg.ScaleType = Enum.ScaleType.Crop
+    menuBg.ZIndex = 0
+    Instance.new("UICorner", menuBg).CornerRadius = UDim.new(0, 12)
+
+    local layout = Instance.new("UIListLayout", menuFrame)
+    layout.Padding = UDim.new(0, 5)
     layout.SortOrder = Enum.SortOrder.LayoutOrder
-    layout.Parent = main
+    layout.Parent = menuFrame
 
     local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, 0, 0, 32)
+    title.Size = UDim2.new(1, 0, 0, 28)
     title.BackgroundTransparency = 1
     title.Text = "UNIVERSAL"
     title.TextColor3 = Color3.fromRGB(255, 255, 255)
     title.Font = Enum.Font.GothamBold
-    title.TextSize = 16
+    title.TextSize = 15
     title.LayoutOrder = 1
-    title.Parent = main
+    title.ZIndex = 2
+    title.Parent = menuFrame
 
     local function makeBtn(text, order)
         local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(1, -12, 0, 28)
-        btn.BackgroundColor3 = Color3.fromRGB(50, 50, 65)
+        btn.Size = UDim2.new(1, -10, 0, 26)
+        btn.BackgroundColor3 = GRAY_OFF
         btn.Text = text
         btn.TextColor3 = Color3.new(1, 1, 1)
         btn.Font = Enum.Font.Gotham
-        btn.TextSize = 13
+        btn.TextSize = 12
         btn.LayoutOrder = order
-        btn.AutoButtonColor = true
-        btn.Parent = main
+        btn.ZIndex = 2
+        btn.Parent = menuFrame
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
         return btn
     end
@@ -404,20 +480,102 @@ local function createGUI()
         order = order + 1
     end
 
-    local upBtn = makeBtn("FLY UP (hold)", order)
-    upBtn.MouseButton1Down:Connect(function() flyUp = true end)
-    upBtn.MouseButton1Up:Connect(function() flyUp = false end)
-    upBtn.MouseButton1Leave:Connect(function() flyUp = false end)
-    order = order + 1
-    local downBtn = makeBtn("FLY DOWN (hold)", order)
-    downBtn.MouseButton1Down:Connect(function() flyDown = true end)
-    downBtn.MouseButton1Up:Connect(function() flyDown = false end)
-    downBtn.MouseButton1Leave:Connect(function() flyDown = false end)
+    -- FLY SPEED SLIDER
+    local sliderFrame = Instance.new("Frame")
+    sliderFrame.Size = UDim2.new(1, -10, 0, 40)
+    sliderFrame.BackgroundColor3 = Color3.fromRGB(40, 40, 60)
+    sliderFrame.LayoutOrder = order
+    sliderFrame.ZIndex = 2
+    sliderFrame.Parent = menuFrame
+    Instance.new("UICorner", sliderFrame).CornerRadius = UDim.new(0, 6)
+
+    local sliderLabel = Instance.new("TextLabel", sliderFrame)
+    sliderLabel.Size = UDim2.new(1, 0, 0, 16)
+    sliderLabel.Position = UDim2.new(0, 0, 0, 2)
+    sliderLabel.BackgroundTransparency = 1
+    sliderLabel.Text = "Fly Speed: 80"
+    sliderLabel.TextColor3 = Color3.new(1, 1, 1)
+    sliderLabel.Font = Enum.Font.Gotham
+    sliderLabel.TextSize = 11
+
+    local sliderBar = Instance.new("Frame", sliderFrame)
+    sliderBar.Size = UDim2.new(1, -10, 0, 8)
+    sliderBar.Position = UDim2.new(0, 5, 0, 22)
+    sliderBar.BackgroundColor3 = Color3.fromRGB(60, 60, 80)
+    Instance.new("UICorner", sliderBar).CornerRadius = UDim.new(0, 4)
+
+    local sliderFill = Instance.new("Frame", sliderBar)
+    sliderFill.Size = UDim2.new((80 - 10) / (500 - 10), 0, 1, 0)
+    sliderFill.BackgroundColor3 = PURPLE
+    Instance.new("UICorner", sliderFill).CornerRadius = UDim.new(0, 4)
+
+    local draggingSlider = false
+    sliderBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            draggingSlider = true
+        end
+    end)
+    sliderBar.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            draggingSlider = false
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if draggingSlider and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local relPos = sliderBar:AbsoluteToLocalPoint(input.Position)
+            local pct = math.clamp(relPos.X / sliderBar.AbsoluteSize.X, 0, 1)
+            local speed = math.floor(10 + pct * (500 - 10))
+            Config.FlySpeed = speed
+            sliderFill.Size = UDim2.new(pct, 0, 1, 0)
+            sliderLabel.Text = "Fly Speed: " .. speed
+        end
+    end)
+
+    -- DRAGGING LOGIC
+    local dragging = false
+    local dragStart = nil
+    local startPos = nil
+
+    local function updateDrag(input)
+        local delta = input.Position - dragStart
+        local newX = startPos.X.Offset + delta.X
+        local newY = startPos.Y.Offset + delta.Y
+        iconBtn.Position = UDim2.new(0, newX, 0, newY)
+        if menuOpen then
+            menuFrame.Position = UDim2.new(0, newX + 70, 0, newY)
+        end
+    end
+
+    iconBtn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = iconBtn.Position
+        end
+    end)
+
+    iconBtn.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            updateDrag(input)
+        end
+    end)
+
+    -- TOGGLE MENU
+    iconBtn.MouseButton1Click:Connect(function()
+        menuOpen = not menuOpen
+        menuFrame.Visible = menuOpen
+    end)
 end
 
 createGUI()
 
--- ===== KEYBINDS (for PC) =====
+-- ===== KEYBINDS (PC fallback) =====
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
     if input.KeyCode == Enum.KeyCode.F1 then doToggle("ESP") end
@@ -451,12 +609,16 @@ RunService.Stepped:Connect(function()
     end
 end)
 
+-- ===== RESET ON RESPAWN =====
 LocalPlayer.CharacterAdded:Connect(function()
     clearESP()
-    if Config.NoClip then Config.NoClip = false refreshBtn("NoClip") end
-    if Config.Fly then stopFly() Config.Fly = false refreshBtn("Fly") end
-    if Config.FlingMode then stopFling() Config.FlingMode = false refreshBtn("FlingMode") end
-    if Config.DesyncMode then stopDesync() Config.DesyncMode = false refreshBtn("DesyncMode") end
+    for _, key in ipairs({"ESP", "Fly", "NoClip", "FlingMode", "AntiFling", "DesyncMode", "StrafeMode"}) do
+        if Config[key] then
+            Config[key] = false
+            StopFns[key]()
+            refreshBtn(key)
+        end
+    end
 end)
 
-print("universal loaded. tap the buttons on screen.")
+print("universal mobile gui loaded. tap the icon to open menu.")
