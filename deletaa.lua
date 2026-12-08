@@ -1,7 +1,10 @@
 -- =========================================================
 -- Universal: ESP + Fly + NoClip + Fling + Anti-Fling + Desync + Strafe
--- Fixed & Optimized for Delta Executor
+-- Mobile GUI build for Delta
 -- =========================================================
+if getgenv().UniversalLoaded then return end
+getgenv().UniversalLoaded = true
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -16,24 +19,16 @@ local Config = {
 
 local ESPColor = Color3.fromRGB(255, 50, 50)
 local espObjects = {}
-local antiGrav = nil
-local currentVelocity = Vector3.zero
-local zoneMoveZ, zoneMoveX, zoneMoveY = 0, 0, 0
-local flyTrack, idleTrack = nil, nil
-local flyConn = nil
-local animState = "none"
+local antiGrav, currentVelocity
+local flyUp, flyDown = false, false
+local flyTrack, idleTrack, flyConn, animState
 local FlyAnimId = "rbxassetid://111398868"
 local IdleAnimId = "rbxassetid://507766642"
-local savedPosition = nil
-local savedRotation = nil
-local flingSpin = nil
-local flingConn = nil
-local flingReturnTask = nil
-local antiFlingConn = nil
-local desyncBasePos = nil
-local desyncTime = 0
-local desyncConn = nil
-local strafeConn = nil
+local savedPosition, savedRotation, flingSpin, flingConn
+local antiFlingConn
+local desyncBasePos, desyncTime, desyncConn
+local strafeConn
+local btnRefs = {}
 
 local function loadAnim(animator, animId, priority)
     local success, anim = pcall(function()
@@ -53,14 +48,13 @@ local function setAnimState(state)
     animState = state
     if flyTrack and flyTrack.IsPlaying then flyTrack:Stop(0.2) end
     if idleTrack and idleTrack.IsPlaying then idleTrack:Stop(0.2) end
-    
     if state == "fly" and flyTrack then flyTrack:Play(0.2)
     elseif state == "idle" and idleTrack then idleTrack:Play(0.2) end
 end
 
 local function clearESP()
-    for _, obj in pairs(espObjects) do 
-        if obj and obj.Parent then obj:Destroy() end 
+    for _, obj in pairs(espObjects) do
+        if obj and obj.Parent then obj:Destroy() end
     end
     espObjects = {}
 end
@@ -70,13 +64,11 @@ local function updateESP()
     local lpChar = LocalPlayer.Character
     local lpRoot = lpChar and lpChar:FindFirstChild("HumanoidRootPart")
     if not lpRoot then return end
-    
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LocalPlayer then
             local char = plr.Character
             local root = char and char:FindFirstChild("HumanoidRootPart")
             local hum = char and char:FindFirstChild("Humanoid")
-            
             if char and root and hum and hum.Health > 0 then
                 local inRange = (root.Position - lpRoot.Position).Magnitude <= Config.ESPDistance
                 if inRange then
@@ -110,18 +102,15 @@ local function startFly()
     local hrp = char:FindFirstChild("HumanoidRootPart")
     local hum = char:FindFirstChild("Humanoid")
     if not hrp or not hum then return end
-    
     hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
     hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
     hum:ChangeState(Enum.HumanoidStateType.Running)
     hrp.AssemblyLinearVelocity = Vector3.zero
-    
     antiGrav = Instance.new("BodyForce")
     antiGrav.Force = Vector3.new(0, workspace.Gravity * hrp.AssemblyMass, 0)
     antiGrav.Parent = hrp
     currentVelocity = Vector3.zero
-    zoneMoveZ, zoneMoveX, zoneMoveY = 0, 0, 0
-    
+    flyUp, flyDown = false, false
     local animator = hum:FindFirstChildOfClass("Animator")
     if animator then
         flyTrack = loadAnim(animator, FlyAnimId, Enum.AnimationPriority.Action4)
@@ -129,26 +118,24 @@ local function startFly()
     end
     animState = "idle"
     if idleTrack then idleTrack:Play(0.2) end
-    
     flyConn = RunService.RenderStepped:Connect(function(dt)
         if not Config.Fly or not antiGrav then return end
         local c = LocalPlayer.Character
         if not c then return end
         local root = c:FindFirstChild("HumanoidRootPart")
-        if not root then return end
-        
+        local h = c:FindFirstChild("Humanoid")
+        if not root or not h then return end
         root.AssemblyLinearVelocity = Vector3.zero
         antiGrav.Force = Vector3.new(0, workspace.Gravity * root.AssemblyMass, 0)
-        
-        local cam = workspace.CurrentCamera
         local targetVel = Vector3.zero
-        if zoneMoveZ ~= 0 or zoneMoveX ~= 0 or zoneMoveY ~= 0 then
-            local look = cam.CFrame.LookVector
-            local right = cam.CFrame.RightVector
-            local dir = (look * zoneMoveZ) + (right * zoneMoveX) + (Vector3.new(0, 1, 0) * zoneMoveY)
-            if dir.Magnitude > 0.01 then targetVel = dir.Unit * Config.FlySpeed end
+        local md = h.MoveDirection
+        if md.Magnitude > 0.01 then
+            targetVel = targetVel + md * Config.FlySpeed
         end
-        
+        local vert = (flyUp and 1 or 0) + (flyDown and -1 or 0)
+        if vert ~= 0 then
+            targetVel = targetVel + Vector3.new(0, vert * Config.FlySpeed, 0)
+        end
         if targetVel.Magnitude > 0.1 then setAnimState("fly") else setAnimState("idle") end
         currentVelocity = currentVelocity:Lerp(targetVel, math.clamp(Config.FlySmoothness * dt, 0, 1))
         root.CFrame = root.CFrame + (currentVelocity * dt)
@@ -163,12 +150,11 @@ local function stopFly()
     flyTrack, idleTrack = nil, nil
     currentVelocity = Vector3.zero
     animState = "none"
-    zoneMoveZ, zoneMoveX, zoneMoveY = 0, 0, 0
-    
+    flyUp, flyDown = false, false
     local char = LocalPlayer.Character
     if char then
         local hum = char:FindFirstChild("Humanoid")
-        if hum then 
+        if hum then
             hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
             hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, true)
             hum:ChangeState(Enum.HumanoidStateType.GettingUp)
@@ -182,20 +168,16 @@ local function startFling()
     if not char then return end
     local hrp = char:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
-    
     savedPosition = hrp.Position
     savedRotation = hrp.CFrame.LookVector
-    
     if flingSpin then flingSpin:Destroy() end
     flingSpin = Instance.new("BodyAngularVelocity")
     flingSpin.AngularVelocity = Vector3.new(999999, 999999, 999999)
     flingSpin.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
     flingSpin.Parent = hrp
-    
     for _, part in ipairs(char:GetDescendants()) do
         if part:IsA("BasePart") then part.CanCollide = false end
     end
-    
     if flingConn then flingConn:Disconnect() end
     flingConn = RunService.Heartbeat:Connect(function()
         if not Config.FlingMode then return end
@@ -203,7 +185,6 @@ local function startFling()
         if not c then return end
         local root = c:FindFirstChild("HumanoidRootPart")
         if not root then return end
-        
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= LocalPlayer then
                 local eChar = plr.Character
@@ -226,8 +207,6 @@ end
 local function stopFling()
     if flingConn then flingConn:Disconnect() flingConn = nil end
     if flingSpin then flingSpin:Destroy() flingSpin = nil end
-    if flingReturnTask then task.cancel(flingReturnTask) flingReturnTask = nil end
-    
     local char = LocalPlayer.Character
     if char then
         local hrp = char:FindFirstChild("HumanoidRootPart")
@@ -235,10 +214,9 @@ local function stopFling()
         if hrp then
             hrp.AssemblyAngularVelocity = Vector3.zero
             hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.CFrame = CFrame.new(hrp.Position, hrp.Position + Vector3.new(0, 0, -1))
         end
         task.wait(0.25)
-        if savedPosition and hrp then
+        if savedPosition and hrp and hrp.Parent then
             hrp.AssemblyAngularVelocity = Vector3.zero
             hrp.AssemblyLinearVelocity = Vector3.zero
             hrp.CFrame = CFrame.new(savedPosition, savedPosition + (savedRotation or Vector3.new(0,0,-1)))
@@ -283,14 +261,7 @@ local function stopAntiFling()
 end
 
 local function startDesync()
-    local char = LocalPlayer.Character
-    if not char then return end
-    local hrp = char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
-    
-    desyncBasePos = hrp.Position
     desyncTime = 0
-    
     if desyncConn then desyncConn:Disconnect() end
     desyncConn = RunService.Heartbeat:Connect(function(dt)
         if not Config.DesyncMode then return end
@@ -298,13 +269,7 @@ local function startDesync()
         if not c then return end
         local root = c:FindFirstChild("HumanoidRootPart")
         if not root then return end
-        
         desyncTime = desyncTime + dt
-        local myVel = root.AssemblyLinearVelocity
-        if myVel.Magnitude > 1 then
-            desyncBasePos = desyncBasePos + myVel * dt
-        end
-        
         local sway = math.sin(desyncTime * Config.DesyncSpeed * math.pi) * Config.DesyncWidth
         local cam = workspace.CurrentCamera
         local right = cam.CFrame.RightVector
@@ -315,7 +280,6 @@ end
 
 local function stopDesync()
     if desyncConn then desyncConn:Disconnect() desyncConn = nil end
-    desyncBasePos = nil
     desyncTime = 0
 end
 
@@ -324,25 +288,20 @@ local function startStrafe()
     if not char then return end
     local hum = char:FindFirstChild("Humanoid")
     if not hum then return end
-    
     hum.WalkSpeed = Config.StrafeSpeed
-    
     if strafeConn then strafeConn:Disconnect() end
-    strafeConn = RunService.RenderStepped:Connect(function(dt)
+    strafeConn = RunService.RenderStepped:Connect(function()
         if not Config.StrafeMode then return end
         local c = LocalPlayer.Character
         if not c then return end
         local h = c:FindFirstChild("Humanoid")
-        if not h then return end
         local root = c:FindFirstChild("HumanoidRootPart")
-        if not root then return end
-        
+        if not h or not root then return end
         local moveDir = h.MoveDirection
         if moveDir.Magnitude > 0.1 then
             local cam = workspace.CurrentCamera
             local right = cam.CFrame.RightVector
             local sideDir = right * (moveDir.X > 0 and 1 or -1)
-            if math.abs(moveDir.X) < 0.1 then sideDir = right end
             if math.abs(moveDir.X) > 0.5 then
                 root.CFrame = CFrame.lookAt(root.Position, root.Position + sideDir)
             end
@@ -359,44 +318,124 @@ local function stopStrafe()
     end
 end
 
--- ===== TOGGLES =====
-local function toggleESP() Config.ESP = not Config.ESP if not Config.ESP then clearESP() end print("ESP: " .. tostring(Config.ESP)) end
-local function toggleFly() Config.Fly = not Config.Fly if Config.Fly then startFly() else stopFly() end print("Fly: " .. tostring(Config.Fly)) end
-local function toggleNoClip() Config.NoClip = not Config.NoClip print("NoClip: " .. tostring(Config.NoClip)) end
-local function toggleFling() Config.FlingMode = not Config.FlingMode if Config.FlingMode then startFling() else stopFling() end print("Fling: " .. tostring(Config.FlingMode)) end
-local function toggleAntiFling() Config.AntiFling = not Config.AntiFling if Config.AntiFling then startAntiFling() else stopAntiFling() end print("AntiFling: " .. tostring(Config.AntiFling)) end
-local function toggleDesync() Config.DesyncMode = not Config.DesyncMode if Config.DesyncMode then startDesync() else stopDesync() end print("Desync: " .. tostring(Config.DesyncMode)) end
-local function toggleStrafe() Config.StrafeMode = not Config.StrafeMode if Config.StrafeMode then startStrafe() else stopStrafe() end print("Strafe: " .. tostring(Config.StrafeMode)) end
+-- ===== TOGGLE LOGIC =====
+local Labels = {
+    ESP = "ESP", Fly = "Fly", NoClip = "NoClip", FlingMode = "Fling",
+    AntiFling = "AntiFling", DesyncMode = "Desync", StrafeMode = "Strafe",
+}
+local StartFns = {
+    ESP = function() end, Fly = startFly, NoClip = function() end,
+    FlingMode = startFling, AntiFling = startAntiFling,
+    DesyncMode = startDesync, StrafeMode = startStrafe,
+}
+local StopFns = {
+    ESP = clearESP, Fly = stopFly, NoClip = function() end,
+    FlingMode = stopFling, AntiFling = stopAntiFling,
+    DesyncMode = stopDesync, StrafeMode = stopStrafe,
+}
 
--- ===== KEYBINDS =====
+local function refreshBtn(key)
+    local btn = btnRefs[key]
+    if not btn then return end
+    local on = Config[key]
+    btn.Text = Labels[key] .. ": " .. (on and "ON" or "OFF")
+    btn.BackgroundColor3 = on and Color3.fromRGB(0, 170, 90) or Color3.fromRGB(50, 50, 65)
+end
+
+local function doToggle(key)
+    Config[key] = not Config[key]
+    if Config[key] then StartFns[key]() else StopFns[key]() end
+    refreshBtn(key)
+end
+
+-- ===== GUI =====
+local function createGUI()
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "UniversalGUI"
+    screenGui.ResetOnSpawn = false
+    screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    screenGui.Parent = game:GetService("CoreGui")
+
+    local main = Instance.new("Frame")
+    main.Size = UDim2.new(0, 170, 0, 330)
+    main.Position = UDim2.new(0, 15, 0, 70)
+    main.BackgroundColor3 = Color3.fromRGB(18, 18, 28)
+    main.BackgroundTransparency = 0.05
+    main.Active = true
+    main.Draggable = true
+    main.Parent = screenGui
+    Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 4)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = main
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 32)
+    title.BackgroundTransparency = 1
+    title.Text = "UNIVERSAL"
+    title.TextColor3 = Color3.fromRGB(255, 255, 255)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 16
+    title.LayoutOrder = 1
+    title.Parent = main
+
+    local function makeBtn(text, order)
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(1, -12, 0, 28)
+        btn.BackgroundColor3 = Color3.fromRGB(50, 50, 65)
+        btn.Text = text
+        btn.TextColor3 = Color3.new(1, 1, 1)
+        btn.Font = Enum.Font.Gotham
+        btn.TextSize = 13
+        btn.LayoutOrder = order
+        btn.AutoButtonColor = true
+        btn.Parent = main
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+        return btn
+    end
+
+    local order = 2
+    for _, key in ipairs({"ESP", "Fly", "NoClip", "FlingMode", "AntiFling", "DesyncMode", "StrafeMode"}) do
+        local btn = makeBtn(Labels[key] .. ": OFF", order)
+        btnRefs[key] = btn
+        btn.MouseButton1Click:Connect(function() doToggle(key) end)
+        order = order + 1
+    end
+
+    local upBtn = makeBtn("FLY UP (hold)", order)
+    upBtn.MouseButton1Down:Connect(function() flyUp = true end)
+    upBtn.MouseButton1Up:Connect(function() flyUp = false end)
+    upBtn.MouseButton1Leave:Connect(function() flyUp = false end)
+    order = order + 1
+    local downBtn = makeBtn("FLY DOWN (hold)", order)
+    downBtn.MouseButton1Down:Connect(function() flyDown = true end)
+    downBtn.MouseButton1Up:Connect(function() flyDown = false end)
+    downBtn.MouseButton1Leave:Connect(function() flyDown = false end)
+end
+
+createGUI()
+
+-- ===== KEYBINDS (for PC) =====
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
-    if input.KeyCode == Enum.KeyCode.F1 then toggleESP() end
-    if input.KeyCode == Enum.KeyCode.F2 then toggleFly() end
-    if input.KeyCode == Enum.KeyCode.F3 then toggleNoClip() end
-    if input.KeyCode == Enum.KeyCode.F4 then toggleFling() end
-    if input.KeyCode == Enum.KeyCode.F5 then toggleAntiFling() end
-    if input.KeyCode == Enum.KeyCode.F6 then toggleDesync() end
-    if input.KeyCode == Enum.KeyCode.F7 then toggleStrafe() end
-    
+    if input.KeyCode == Enum.KeyCode.F1 then doToggle("ESP") end
+    if input.KeyCode == Enum.KeyCode.F2 then doToggle("Fly") end
+    if input.KeyCode == Enum.KeyCode.F3 then doToggle("NoClip") end
+    if input.KeyCode == Enum.KeyCode.F4 then doToggle("FlingMode") end
+    if input.KeyCode == Enum.KeyCode.F5 then doToggle("AntiFling") end
+    if input.KeyCode == Enum.KeyCode.F6 then doToggle("DesyncMode") end
+    if input.KeyCode == Enum.KeyCode.F7 then doToggle("StrafeMode") end
     if Config.Fly then
-        if input.KeyCode == Enum.KeyCode.W then zoneMoveZ = -1 end
-        if input.KeyCode == Enum.KeyCode.S then zoneMoveZ = 1 end
-        if input.KeyCode == Enum.KeyCode.A then zoneMoveX = -1 end
-        if input.KeyCode == Enum.KeyCode.D then zoneMoveX = 1 end
-        if input.KeyCode == Enum.KeyCode.Space then zoneMoveY = 1 end
-        if input.KeyCode == Enum.KeyCode.LeftShift then zoneMoveY = -1 end
+        if input.KeyCode == Enum.KeyCode.Space then flyUp = true end
+        if input.KeyCode == Enum.KeyCode.LeftShift then flyDown = true end
     end
 end)
 
-UserInputService.InputEnded:Connect(function(input, gameProcessed)
-    if gameProcessed or not Config.Fly then return end
-    if input.KeyCode == Enum.KeyCode.W and zoneMoveZ == -1 then zoneMoveZ = 0 end
-    if input.KeyCode == Enum.KeyCode.S and zoneMoveZ == 1 then zoneMoveZ = 0 end
-    if input.KeyCode == Enum.KeyCode.A and zoneMoveX == -1 then zoneMoveX = 0 end
-    if input.KeyCode == Enum.KeyCode.D and zoneMoveX == 1 then zoneMoveX = 0 end
-    if input.KeyCode == Enum.KeyCode.Space and zoneMoveY == 1 then zoneMoveY = 0 end
-    if input.KeyCode == Enum.KeyCode.LeftShift and zoneMoveY == -1 then zoneMoveY = 0 end
+UserInputService.InputEnded:Connect(function(input)
+    if input.KeyCode == Enum.KeyCode.Space then flyUp = false end
+    if input.KeyCode == Enum.KeyCode.LeftShift then flyDown = false end
 end)
 
 -- ===== MAIN LOOPS =====
@@ -414,10 +453,10 @@ end)
 
 LocalPlayer.CharacterAdded:Connect(function()
     clearESP()
-    Config.NoClip = false
-    if Config.Fly then stopFly() task.wait(0.5) if Config.Fly then startFly() end end
-    if Config.FlingMode then stopFling() end
-    if Config.DesyncMode then stopDesync() end
+    if Config.NoClip then Config.NoClip = false refreshBtn("NoClip") end
+    if Config.Fly then stopFly() Config.Fly = false refreshBtn("Fly") end
+    if Config.FlingMode then stopFling() Config.FlingMode = false refreshBtn("FlingMode") end
+    if Config.DesyncMode then stopDesync() Config.DesyncMode = false refreshBtn("DesyncMode") end
 end)
 
-print("universal loaded. f1–f7 to toggle. fly with wasd + space/shift.")
+print("universal loaded. tap the buttons on screen.")
